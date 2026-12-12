@@ -17,16 +17,6 @@ public class EventoConsumer {
             groupId = "${spring.kafka.consumer.group-id}",
             containerFactory = "kafkaListenerContainerFactory"
     )
-    public void onSolicitudTarjeta(
-            @Payload String payloadCrudo,
-            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String codigoEvento,
-            @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
-            @Header(KafkaHeaders.OFFSET) long offset) {
-
-        log.info("Mensaje crudo recibido | key: {} | Particion: {} | Offset: {} | Payload: {}",
-                codigoEvento, partition, offset, payloadCrudo);
-    }
-
     public void onSolicitudTarjeta(@Payload Evento evento,
                                    @Header(KafkaHeaders.RECEIVED_KEY) String codigoEvento,
                                    @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
@@ -44,5 +34,4 @@ public class EventoConsumer {
             throw e;
         }
     }
-
 }

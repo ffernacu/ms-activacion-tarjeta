@@ -1,5 +1,6 @@
 package pe.ffernacu.infrastructure.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.TopicPartition;
@@ -22,6 +23,7 @@ import org.springframework.util.backoff.FixedBackOff;
 import java.util.HashMap;
 import java.util.Map;
 
+@Slf4j
 @EnableKafka
 @Configuration
 public class KafkaConfig {
@@ -77,8 +79,18 @@ public class KafkaConfig {
         config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
         config.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
         config.put(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS, StringDeserializer.class);
+
+        // 1. Usar JacksonJsonDeserializer como delegado
         config.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, JacksonJsonDeserializer.class);
+
+        // 2. Confiar en todos los paquetes
         config.put(JacksonJsonDeserializer.TRUSTED_PACKAGES, "*");
+
+        // 3. Ignorar el encabezado __TypeId__ del productor (crucial si están en paquetes distintos)
+        config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, false);
+
+        // 4. Indicar la clase exacta a la que debe convertir el JSON
+        config.put(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE, "pe.ffernacu.domain.model.Evento"); // <-- Pon aquí el paquete exacto de tu clase Evento
 
         return new DefaultKafkaConsumerFactory<>(config);
     }
@@ -105,11 +117,38 @@ public class KafkaConfig {
                 template,
                 (record, ex) -> {
                     String targetDlq = dlqMapping.getOrDefault(record.topic(), record.topic() + ".DLT");
+                    Throwable causaRaiz = (ex.getCause() != null) ? ex.getCause() : ex;
+
+                    // Log estructurado con etiquetas clave para alertas en Dynatrace / Grafana
+                    log.error("[KAFKA-DLQ-ALERT] Enviando mensaje fallido a DLQ | TopicoOrigen={} | TopicoDestino={} | Particion={} | Offset={} | Key={} | Causa={} | Detalle={}",
+                            record.topic(),
+                            targetDlq,
+                            record.partition(),
+                            record.offset(),
+                            record.key(),
+                            causaRaiz.getClass().getSimpleName(),
+                            causaRaiz.getMessage(),
+                            ex
+                    );
+
                     return new TopicPartition(targetDlq, record.partition());
                 }
         );
 
         FixedBackOff backOff = new FixedBackOff(backoffMs, retries);
-        return new DefaultErrorHandler(recoverer, backOff);
+        DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, backOff);
+
+        // Opcional: Log ligero (WARN) en cada reintento intermedio para trazabilidad
+        errorHandler.setRetryListeners((record, ex, deliveryAttempt) ->
+                log.warn("[KAFKA-RETRY] Reintento {} de {} fallido | Topico={} | Offset={} | Key={} | Motivo={}",
+                        deliveryAttempt,
+                        retries,
+                        record.topic(),
+                        record.offset(),
+                        record.key(),
+                        ex.getMessage())
+        );
+
+        return errorHandler;
     }
 }
